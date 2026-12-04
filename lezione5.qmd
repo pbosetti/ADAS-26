@@ -1,0 +1,293 @@
+---
+title: "Lezione 5"
+subtitle: "Design of Experiments"
+author: "Paolo Bosetti"
+date: today
+lang: IT-it
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    papersize: "A4"
+    # Quanto segue fa in modo che i blocchi di codice lunghi vengano spezzati
+    # su più linee (trucco LaTeX)
+    include-in-header:
+      text: |
+        \usepackage{fvextra}
+        \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+        \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere}
+  html:
+    toc: true # ToC = Table of contents
+    number-sections: true
+---
+
+```{r setup}
+#| include: false
+#| warning: false
+# La linea qui sopra nasconde questo blocco di codice nel documento finale
+library(tidyverse)
+library(adas.utils)
+library(PearsonDS)
+# Imposto la larghezza max in caratteri dell'output di testo dei blocchi di
+# codice a 70 caratteri:
+options(width = 70)
+```
+
+
+
+# Vita di un utensile da tornitura
+
+Mediante un piano fattoriale $3^2$ vogliamo studiare l'influenza della velocità di taglio e dell'angolo di spoglia sulla durata di un utensile da taglio per tornitura. Ripetiamo ogni trattamento due volte.
+
+Fattori:
+
+1. A: Angolo di spoglia (15, 20, 25)
+2. B: Velocità di taglio (125, 150, 175)
+3. Resa: vita (durata) dell'utensile da taglio
+
+## Preparazione della griglia di test
+
+Cominciamo preparando la tabella con tutti i trattamenti, cioè tutte le possibili combinazioni di livelli dei due fattori. Aggiungiamo una colonna per l'ordine standard e una per l'ordine casuale di esecuzione delle prove. Aggiungiamo anche le colonne `A` e `B` per i due fattori in *unità codificate**.
+
+```{r}
+df <- expand.grid(
+  Angle = c(15, 20, 25),
+  Speed = c(125, 150, 175),
+  Repeat = c(1,2),
+  Y = NA
+) %>% 
+  mutate(
+    StdOrder = 1:n(),
+    RunOrder = sample(n()),
+    A = scales::rescale(Angle, to=c(-1,1)),
+    B = scales::rescale(Speed, to=c(-1,1)),
+    .before = Angle
+  )
+```
+
+Riordiniamo la tabella secondo la colonna `RunOrder` e la esportiamo in formato `.csv`:
+
+```{r}
+#| eval: false
+df %>% 
+  arrange(RunOrder) %>% 
+  write.csv("factorial_plan.csv")
+```
+
+Il file CSV può essere ora passato a chi si occupa di eseguire le prove sperimentali, con la raccomandazione di eseguirle nell'**ordine casuale** secondo la colonna `RunOrder`. Una volta che i dati sono stati raccolti, possiamo leggerli di nuovo in R e riordinarli secondo l'ordine standard:
+
+```{r}
+#| eval: false
+read.csv("factorial_plan.csv") %>% 
+  arrange(StdOrder)
+```
+
+La libreria `adas.utils` fornisce un insieme di funzioni dedicate alla gestione dei piani fattoriali, il cui nome inizia con `fp_`. La funzione `fp_design_matrix()` genera la matrice dei trattamenti, mentre le funzioni `fp_add_names()` e `fp_add_scale()` aggiungono rispettivamente i nomi dei fattori e i livelli reali dei fattori. Le funzioni `fp_write_csv()` e `fp_read_csv()` scrivono e leggono i dati in formato CSV, con dei commenti che consentono di mantenere i metadati associati alla tabella dei trattamenti.
+
+```{r}
+df <- fp_design_matrix(2, levels=c(-1, 0, 1), rep=2) %>% 
+  fp_add_names(
+    A = "Angle", 
+    B = "Speed"
+  ) %>% 
+  fp_add_scale(
+    A = c(15,25),
+    B = c(125,175)
+  )
+```
+
+Per salvare in formato CSV:
+
+```{r}
+fp_write_csv(df, "factorial_plan.csv")
+```
+
+Mentre, per leggere nuovamente il file CSV **mantenendo i metadati** riportati come commento nell'intestazione:
+
+```{r}
+fp_read_csv(df, "factorial_plan.csv")
+```
+
+Per questo esercizio, i dati di vita utensile sono disponibili nel file di esempio all'indirizzo `examples_url("cutting.dat")`, che riporta i dati **in ordine standard**. Li leggiamo e li aggiungiamo alla tabella dei trattamenti, sempre in ordine standard, nella colonna `Y`:
+
+
+```{r}
+df$Y <- read.table(examples_url("cutting.dat"), header=TRUE) %>% 
+  pull(Response)
+
+df %>% print()
+```
+
+## Modello completo
+
+Con tre livelli per fattore possiamo stimare, per ciascun fattore, un polinomio fino al secondo grado (in generale, con $n$ livelli si arriva al grado $n-1$). Il modello più ricco che i 9 trattamenti del piano $3^2$ consentono di stimare ha quindi 9 coefficienti:
+
+$$
+y = \beta_0 + \beta_1 A + \beta_2 B + \beta_{11} A^2 + \beta_{22} B^2 + \beta_{12} AB + \beta_{122} AB^2 + \beta_{112} A^2B + \beta_{1122} A^2B^2 + \varepsilon
+$$
+
+Avendo ripetuto ogni trattamento due volte, disponiamo di 18 osservazioni: restano quindi $18-9=9$ gradi di libertà per stimare la varianza dell'errore.
+
+Nelle formule di R l'operatore `^` ha un significato speciale (ad esempio `(A+B)^2` indica tutti i termini fino alle interazioni di secondo ordine), quindi le potenze vanno "protette" con la funzione `I()`. Costruiamo il modello e analizziamo la varianza:
+
+```{r}
+df.lm <- lm(Y ~ A*B + I(A^2) + I(B^2) + A:I(B^2) + B:I(A^2) + I(A^2):I(B^2), data=df)
+anova(df.lm)
+```
+
+Al livello di significatività $\alpha = 5\%$ tutti i termini risultano significativi, tranne `I(B^2)` ($p \approx 0.13$) e `B:I(A^2)` ($p \approx 0.21$). Ricordiamo che la tabella prodotta da `anova()` è **sequenziale**: ogni riga verifica il contributo di un termine *dato che i termini delle righe precedenti sono già nel modello*.
+
+## Polinomi ortogonali
+
+In alternativa, possiamo definire lo stesso modello con `poly()`: `poly(A, 2)` genera due colonne, corrispondenti ai termini di primo e secondo grado in $A$, costruite in modo da essere **ortogonali** tra loro. Su questo modello `anova()` raggrupperebbe i due gradi di ciascun `poly()` in un'unica riga con 2 gradi di libertà; per valutare separatamente ogni termine usiamo quindi `summary()`:
+
+```{r}
+lm(Y ~ poly(A, 2)*poly(B, 2), data=df) %>% summary()
+```
+
+I coefficienti sono diversi da quelli di `df.lm`, perché è diversa la base dei polinomi, ma i p-value coincidono con quelli della tabella ANOVA precedente (e vale $F = t^2$). Questo accade perché il piano è bilanciato e nella tabella sequenziale ogni termine compare dopo i termini di grado inferiore: a ciascun termine viene attribuita solo la variabilità non già spiegata dai termini di grado inferiore, che è proprio quanto misurano i polinomi ortogonali.
+
+## Riduzione del modello e principio di gerarchia
+
+Il modello completo contiene due termini non significativi. Prima di eliminarli dobbiamo rispondere a due domande:
+
+1. il modello ridotto spiega i dati in modo *significativamente* peggiore di quello completo? (confronto statistico tra modelli)
+2. il modello ridotto rispetta il **principio di gerarchia**?
+
+### Confronto tra modelli annidati
+
+Due modelli sono **annidati** quando uno (il modello ridotto) si ottiene dall'altro (il modello completo) eliminando alcuni termini. Due modelli annidati si confrontano con un test F, passandoli entrambi ad `anova()`: prima il ridotto, poi il completo. L'ipotesi nulla è che i coefficienti dei termini eliminati siano tutti nulli, e la statistica di test è:
+
+$$
+F_0 = \frac{(SS_{E,r} - SS_{E,c})/(\nu_r - \nu_c)}{SS_{E,c}/\nu_c}
+$$
+
+dove $SS_E$ e $\nu$ sono la somma dei quadrati dei residui e i relativi gradi di libertà del modello ridotto ($r$) e di quello completo ($c$). Se il p-value è grande, i termini eliminati non migliorano significativamente l'adattamento ai dati, e possiamo preferire il modello più semplice.
+
+Proviamo a eliminare `I(B^2)`, poi `B:I(A^2)`, e infine entrambi:
+
+```{r}
+df.lm2 <- update(df.lm, . ~ . - I(B^2))
+df.lm3 <- update(df.lm, . ~ . - B:I(A^2))
+df.lm4 <- update(df.lm, . ~ . - I(B^2) - B:I(A^2))
+anova(df.lm2, df.lm)
+anova(df.lm3, df.lm)
+anova(df.lm4, df.lm)
+```
+
+Tutti e tre i confronti danno p-value maggiori di 0.05, quindi, *dal solo punto di vista statistico*, tutte e tre le riduzioni sarebbero accettabili. Osserviamo che il p-value per la rimozione di `I(B^2)` (0.36) è diverso da quello della tabella sequenziale (0.13): qui il termine viene valutato *dati tutti gli altri termini del modello*, compresi quelli che nella tabella sequenziale lo seguono.
+
+::: {.callout-warning}
+Se si passano più di due modelli ad `anova()`, ad esempio `anova(df.lm4, df.lm2, df.lm)`, i modelli vengono confrontati a coppie consecutive (il primo col secondo, il secondo col terzo, ecc.): ciò ha senso solo se ogni modello è annidato nel successivo. `df.lm2` e `df.lm3`, invece, **non** sono annidati (hanno lo stesso numero di coefficienti ma termini diversi) e non possono essere confrontati con un test F. Per confrontare modelli non annidati si può usare il criterio di informazione di Akaike, `AIC(df.lm2, df.lm3)`: è preferibile il modello con AIC minore.
+:::
+
+### Il principio di gerarchia
+
+Diciamo che un termine $A^aB^b$ **contiene** tutti i termini $A^cB^d$ con $c \le a$ e $d \le b$. Ad esempio, $AB^2$ contiene $A$, $B$, $B^2$ e $AB$, mentre $A^2B^2$ contiene tutti gli altri termini del modello. Un modello è **gerarchico** se, per ogni termine presente, sono presenti anche tutti i termini che esso contiene.
+
+Il **principio di gerarchia** stabilisce che il modello deve restare gerarchico: un termine di ordine inferiore **non può essere eliminato** finché nel modello rimane un termine di ordine superiore che lo contiene, *anche se non è significativo*. Nel nostro caso:
+
+* `I(B^2)` è contenuto in `A:I(B^2)` e in `I(A^2):I(B^2)`, entrambi significativi;
+* `B:I(A^2)` è contenuto in `I(A^2):I(B^2)`, che è significativo.
+
+Quindi `df.lm2`, `df.lm3` e `df.lm4` **non sono gerarchici** e vanno scartati, nonostante l'esito dei test F.
+
+### Perché la gerarchia è importante
+
+Un modello non gerarchico dà risultati che dipendono dalla scelta, arbitraria, dell'origine e della scala dei fattori. Si pensi al modello $y = \beta_0 + \beta_{11}A^2$, privo del termine lineare: è una parabola con il vertice necessariamente in $A=0$, cioè al centro del dominio se $A$ è in unità codificate (20°), ma a 0° se $A$ è in unità reali. Sono due modelli diversi, e nessuno dei due ha un motivo fisico per essere preferito.
+
+Possiamo verificarlo ripetendo l'analisi in unità reali, cioè usando le colonne `A_s` e `B_s` al posto di `A` e `B`:
+
+```{r}
+df.lm.s <- lm(Y ~ A_s*B_s + I(A_s^2) + I(B_s^2) + A_s:I(B_s^2) + B_s:I(A_s^2) + I(A_s^2):I(B_s^2), data=df)
+df.lm3.s <- update(df.lm.s, . ~ . - B_s:I(A_s^2))
+tibble(
+  Modello = c("completo", "senza B:I(A^2)"),
+  `SSE (unità codificate)` = c(deviance(df.lm), deviance(df.lm3)),
+  `SSE (unità reali)` = c(deviance(df.lm.s), deviance(df.lm3.s))
+)
+anova(df.lm3.s, df.lm.s)
+```
+
+Per un modello lineare, `deviance()` restituisce la somma dei quadrati dei residui $SS_E$. Il modello completo, che è gerarchico, ha lo stesso $SS_E$ nelle due unità di misura: cambiare unità equivale a riscrivere lo stesso polinomio con coefficienti diversi, e le previsioni non cambiano. Il modello ridotto, invece, cambia: in unità codificate il termine $A^2B$ risultava eliminabile ($p \approx 0.21$), mentre in unità reali risulta significativo ($p \approx 0.048$). Una conclusione che cambia semplicemente cambiando le unità di misura non può descrivere il fenomeno fisico: per questo i modelli non gerarchici non sono accettabili.
+
+### Procedura di riduzione gerarchica
+
+Combinando test F e principio di gerarchia, la riduzione del modello si effettua all'indietro (*backward elimination*), un termine alla volta:
+
+1. si parte dal modello completo;
+2. si individuano i termini **eliminabili**, cioè quelli non contenuti in nessun altro termine del modello;
+3. tra questi si sceglie quello con il p-value più alto: se è maggiore di $\alpha$ lo si elimina, si verifica il modello ridotto con `anova(ridotto, precedente)` e si torna al punto 2; altrimenti la procedura termina;
+4. i termini di ordine inferiore contenuti in termini rimasti nel modello si mantengono, anche se non significativi.
+
+La funzione `drop1()` esegue in un solo comando il test F per la rimozione di ciascun termine:
+
+```{r}
+drop1(df.lm, test="F")
+```
+
+Attenzione, però: `drop1()` propone solo i termini che R ritiene eliminabili, ma R non sa che `I(A^2)` è una potenza di `A` e la tratta come una variabile indipendente. Per questo propone, ad esempio, di eliminare `A:B` e `B:I(A^2)`, che invece sono contenuti in `I(A^2):I(B^2)`. La gerarchia va quindi sempre verificata a mano.
+
+Nel nostro caso, l'unico termine eliminabile del modello completo è `I(A^2):I(B^2)`, che contiene tutti gli altri:
+
+```{r}
+anova(update(df.lm, . ~ . - I(A^2):I(B^2)), df.lm)
+```
+
+Il p-value è minore di 0.05, quindi il termine non può essere eliminato e la procedura termina al primo passo: **il modello finale è il modello completo `df.lm`**. I termini `I(B^2)` e `B:I(A^2)`, pur non significativi, restano nel modello perché sono contenuti in termini di ordine superiore significativi.
+
+## Verifica di adeguatezza del modello
+
+Come per ogni regressione e test F fin ora visto, è necessario verificare l'ipotesi di normalità dei residui. 
+
+```{r}
+df <- df %>% add_residuals(df.lm)
+
+df %>% ggplot(aes(x=A, y=resid)) + geom_point()
+df %>% ggplot(aes(x=B, y=resid)) + geom_point()
+df %>% ggplot(aes(x=RunOrder, y=resid)) + geom_point()
+
+df %>% 
+  ggplot(aes(sample=resid)) + 
+  geom_qq() + geom_qq_line(color="red")
+
+shapiro.test(df$resid)
+```
+
+La normalità e l'assenza di pattern ci consentono di accettare il modello.
+
+## Superficie di risposta
+
+Infine possiamo costruire la superficie di risposta per il modello `df.lm`.
+
+Abbiamo bisogno di una griglia regolare di punti nel dominio di A e B. Su questa griglia possiamo valutare il modello usando la funzione `adas.utils::add_predictions()`:
+
+```{r}
+N <- 50
+rs <- expand.grid(
+  A = seq(-1, 1, length.out=N),
+  B = seq(-1, 1, length.out=N)
+) %>% 
+  add_predictions(df.lm)
+```
+
+Il nuovo data frame `rs` può essere visualizzato con un grafico a contorno:
+
+```{r}
+rs %>% 
+  ggplot(aes(x=A, y=B, z=pred)) + 
+  geom_contour_filled(binwidth=1) + 
+  coord_equal() +
+  scale_x_continuous(sec.axis = fp_scaled_axis(df, "A")) +
+  scale_y_continuous(sec.axis = fp_scaled_axis(df, "B"))
+```
+
+
+
+::: {.callout-tip title="Assi scalati"}
+Si noti in particolare l'uso di `fp_scaled_axis()`, che consente di visualizzare gli assi secondari (sul lato opposto) in unità reali e con i nomi originali dei fattori, pur mantenendo le coordinate dei punti in unità codificate.
+
+`fp_scaled_axis()` può essere usato in `scale_*_continuus()` anche per i grafici di interazione.
+
+Questa funzione **richiede** che il piano fattoriale sia stato creato con `fp_dedsign_matrix()` e che siano stati aggiunti i nomi dei fattori e la scala con `fp_add_names()` e `fp_add_scale()`.
+:::
