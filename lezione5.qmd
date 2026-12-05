@@ -176,8 +176,8 @@ anova(df.lm4, df.lm)
 ```
 
 
-::: {.callout-tip}
-Introduciamo la funzione `update()` che serve per *modiricare* un modello già definito. Il primo argomento è il modello da modificare, il secondo è una formula che indica le modifiche da apportare: `. ~ .` indica la formula del modello originale come termine sinistro e ternmine destro, e `- termine` indica che il termine va rimosso.
+::: {.callout-tip totle="Modifica di un modello"}
+Introduciamo la funzione `update()` che serve per *modificare* un modello già definito. Il primo argomento è il modello da modificare, il secondo è una formula che indica le modifiche da apportare: `. ~ .` indica la formula del modello originale come termine sinistro e ternmine destro, e `- termine` indica che il termine va rimosso.
 :::
 
 
