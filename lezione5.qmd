@@ -175,6 +175,13 @@ anova(df.lm3, df.lm)
 anova(df.lm4, df.lm)
 ```
 
+
+::: {.callout-tip}
+Introduciamo la funzione `update()` che serve per *modiricare* un modello già definito. Il primo argomento è il modello da modificare, il secondo è una formula che indica le modifiche da apportare: `. ~ .` indica la formula del modello originale come termine sinistro e ternmine destro, e `- termine` indica che il termine va rimosso.
+:::
+
+
+
 Tutti e tre i confronti danno p-value maggiori di 0.05, quindi, *dal solo punto di vista statistico*, tutte e tre le riduzioni sarebbero accettabili. Osserviamo che il p-value per la rimozione di `I(B^2)` (0.36) è diverso da quello della tabella sequenziale (0.13): qui il termine viene valutato *dati tutti gli altri termini del modello*, compresi quelli che nella tabella sequenziale lo seguono.
 
 ::: {.callout-warning}
@@ -281,7 +288,6 @@ rs %>%
   scale_x_continuous(sec.axis = fp_scaled_axis(df, "A")) +
   scale_y_continuous(sec.axis = fp_scaled_axis(df, "B"))
 ```
-
 
 
 ::: {.callout-tip title="Assi scalati"}
