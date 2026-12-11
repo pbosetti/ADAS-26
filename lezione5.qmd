@@ -654,7 +654,7 @@ La funzione `pareto_chart()` è una funzione generica, che accetta come primo ar
 * un modello lineare, nel qual caso valuta gli effetti.
 
 :::callout-warning
-**Attenzione**: le versioni precedenti a 1.5.1 di `adas.utils` hanno un bug nella funzione `pareto_chart()`. Prima di eseguire questo notebook, assicurarsi di aver installato l'ultima versione disponibile, pari almeno a 1.5.1, disponibile dal 13/12/2026.
+**Attenzione**: le versioni precedenti a 1.5.1 di `adas.utils` hanno un bug nella funzione `pareto_chart()`. Prima di eseguire questo notebook, assicurarsi di aver installato l'ultima versione disponibile, pari almeno a 1.5.1, disponibile dal 11/12/2026.
 :::
 
 In generale, per un data frame:
