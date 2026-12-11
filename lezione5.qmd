@@ -28,6 +28,7 @@ format:
 library(tidyverse)
 library(adas.utils)
 library(PearsonDS)
+library(patchwork)
 # Imposto la larghezza max in caratteri dell'output di testo dei blocchi di
 # codice a 70 caratteri:
 options(width = 70)
@@ -297,3 +298,574 @@ Si noti in particolare l'uso di `fp_scaled_axis()`, che consente di visualizzare
 
 Questa funzione **richiede** che il piano fattoriale sia stato creato con `fp_dedsign_matrix()` e che siano stati aggiunti i nomi dei fattori e la scala con `fp_add_names()` e `fp_add_scale()`.
 :::
+
+
+
+# Piano fattriale $2^2$: reazione chimica
+
+Vogliamo studiare la reazione chimica che avviene in un reattore, considerando due fattori, ciascuno con due livelli, e ripetendo ogni trattamento tre volte. I fattori sono:
+
+* A: concentrazione di reagente
+* B: quantità di catalizzatore
+* Resa (Y, *yied*): quantità di prodotto
+
+
+```{r}
+df <- fp_design_matrix(2, rep=3) %>% 
+  fp_add_names(
+    A="Concentration (%)",
+    B="Catalyst (g)"
+  ) %>% 
+  fp_add_scale(
+    A=c(15, 25),
+    B=c(1, 5)
+  ) %>% 
+  mutate(
+   Y = c(
+    28, 36, 18, 31,
+    25, 32, 19, 30,
+    27, 32, 23, 29
+   )
+  )
+
+sum(df$Y)
+```
+
+Realizziamo un modello **completo**:
+
+```{r}
+df.lm <- lm(Y~A+B+A:B, data=df)
+anova(df.lm)
+```
+
+L'analisi della varianza mostra che l'interazione `A:B` non è significativa, quindi la rimuoviamo dal modello:
+
+```{r}
+df.lm <- lm(Y~A+B, data=df)
+anova(df.lm)
+```
+
+Oppure, e identicamente, usando `update()`:
+
+```{r}
+df.lm <- update(df.lm, . ~ . -A:B)
+summary(df.lm)
+```
+
+Per l'analisi dei residui, aggiungiamo al data frame le colonne `pred` e `resid` con le previsioni e i residui del modello:
+
+```{r}
+df <- df %>% 
+  add_predictions(df.lm) %>% 
+  add_residuals(df.lm)
+```
+
+A questo punto possiamo realizzare i diagrammi dei residui rispetto ai fattori, all'ordine di esecuzione e alle previsioni:
+
+```{r}
+p1 <- df %>% ggplot(aes(y=resid, x=A)) + geom_point()
+p2 <- df %>% ggplot(aes(y=resid, x=B)) + geom_point()
+p3 <- df %>% ggplot(aes(y=resid, x=RunOrder)) + geom_point()
+p4 <- df %>% ggplot(aes(y=resid, x=pred)) + geom_point()
+(p1+p2)/(p3+p4)
+shapiro.test(df$resid)
+```
+
+:::callout-note
+### Affiancare più grafici con `patchwork`
+
+Nell'ultimo *chunk* abbiamo usato la libreria `patchwork` per affiancare più grafici in un'unica figura. L'operatore `+` affianca i grafici orizzontalmente, mentre l'operatore `/` li affianca verticalmente. In questo caso abbiamo creato due righe di due grafici ciascuna.
+
+Al solito, installare la libreria con `install.packages("patchwork")` se non è già presente, e poi caricarla con `library(patchwork)`.
+:::
+
+:::callout-tip
+### Esercizio
+Realizzare il diagramma Q-Q dei residui
+:::
+
+
+I residui risultano normali e senza pattern evidentio, con l'eccezione del grafici dei residui in funzione del **valore predetto**, in cui si può effettivamente osservare un pattern (largo-stretto-largo, a U rovesciata), quindi applichiamo il metodo di Box-Cox per identificare la miglior trasformazione sulla resa:
+
+```{r}
+df.lm
+car::boxCox(df.lm, lambda=seq(-2, 6, 0.1))
+```
+
+Seppure la curva sia abbastanza larga, sembra che la trasformazione $y^*=y^2$ sia preferibile, sebbene anche l'identità sia compresa nell'intervallo al 95%.
+
+Proviamo con la trasformazione $y\rightarrow y^2$, tale che:
+
+$$
+y(x_1,x_2) = \sqrt{\mu + ax_1 + bx_2}
+$$
+
+```{r}
+df.lm2 <- lm(Y^2~A+B, data=df)
+summary(df.lm2)
+```
+
+
+
+
+
+```{r}
+df <- df %>% 
+  add_residuals(df.lm2) %>% 
+  add_predictions(df.lm2)
+
+p1 <- df %>% ggplot(aes(y=resid, x=A)) + geom_point()
+p2 <- df %>% ggplot(aes(y=resid, x=B)) + geom_point()
+p3 <- df %>% ggplot(aes(y=resid, x=RunOrder)) + geom_point()
+p4 <- df %>% ggplot(aes(y=resid, x=pred)) + geom_point()
+(p1+p2)/(p3+p4)
+shapiro.test(df$resid)
+```
+
+Effettivamente il pattern si riduce; non drammaticamente, ma del resto, come detto, la curva Box-Cox è molto ampia e non c'è molta differenza tra il risultato della trasformazione con $\lambda=2$ e l'identità.
+
+:::callout-tip
+### Esercizio
+Costruire la superficien di risposta.
+
+```{r}
+expand.grid(
+  A = seq(-1, 1, 0.1), 
+  B = seq(-1, 1, 0.1)
+) %>% 
+  add_predictions(df.lm2) %>% 
+  ggplot(aes(x=A, y=B, z=sqrt(pred))) +
+  geom_contour_filled() +
+  scale_y_continuous(sec.axis = fp_scaled_axis(df, "B")) +
+  scale_x_continuous(sec.axis = fp_scaled_axis(df, "A")) +
+  scale_fill_viridis_d()
+```
+
+:::
+
+Ora confrontiamo i due modelli mediante grafici di interazione:
+
+```{r}
+df %>% 
+  select(-pred, -resid) %>% 
+  add_predictions(df.lm, var="mod.1") %>% 
+  add_predictions(df.lm2, var="mod.2") %>% 
+  mutate(
+    mod.2 = sqrt(mod.2),
+    B = factor(B)
+  ) %>% 
+  pivot_longer(mod.1:mod.2, values_to="pred", names_to="model") %>% 
+  ggplot(aes(x=A, y=pred, color=B, linetype=model)) +
+  geom_line()
+```
+
+Esercizio: Aggiungere i punti sperimentali
+
+
+
+# Wafer etching
+
+Esperimento di studio del processo di erosione ([dry etching](https://en.wikipedia.org/wiki/Etching_(microfabrication))) di fette di Silicio.
+
+Fattori:
+
+* A: distanza wafer-elettrodo
+* B: flusso di gas inerte
+* C: potenza del segnale RF
+* Y: velocità di erosione
+
+Costruiamo la griglia di dati:
+
+
+```{r}
+df <- fp_design_matrix(3, rep=2) %>% 
+  fp_add_names(A="Distance", B="Flow", C="Power") %>% 
+  mutate(
+    Y = c(
+      550, 669, 633, 642,
+      1037, 749, 1075, 729,
+      604, 650, 601, 635,
+      1052, 868, 1063, 860
+    )
+  )
+
+sum(df$Y)
+```
+
+Analisi del modello completo:
+
+```{r}
+df.lm <- lm(Y~A*B*C, data=df)
+summary(df.lm)
+```
+
+Tutti i termini contenenti `B` risultano non significativi, quindi proviamo a rimuoverli:
+
+```{r}
+df.lm <- lm(Y~A*C, data=df)
+anova(df.lm)
+car::boxCox(df.lm)
+```
+
+La campana di verosimiglianza logaritmica è molto ampia e il suo massimo cade in prossimità di 1, quindi concludiamo che non serva nessuna trasformazione, così possiamo procedere con la verifica di adeguatezza del modello.
+
+
+```{r}
+df <- df %>% 
+  add_residuals(df.lm) %>% 
+  add_predictions(df.lm)
+
+p1 <- df %>% ggplot(aes(x=A, y=resid)) + geom_point()
+p2 <- df %>% ggplot(aes(x=C, y=resid)) + geom_point()
+p3 <- df %>% ggplot(aes(x=RunOrder, y=resid)) + geom_point()
+p4 <- df %>% ggplot(aes(x=pred, y=resid)) + geom_point()
+(p1+p2)/(p3+p4)
+shapiro.test(df$resid)
+```
+
+> **NOTA**: Si osserva un pattern per l'ordine di esecuzione delle prove e per i valori predetti. È quindi possibile che la variazione di condizioni ambientali durante l'esecuzione delle prove abbia influito sui risultati. Come già visto, Box-Cox non suggerisce una revisione del modello, quindi l'unica soluzione sarebbe indagare sulle condizioni embientali e, eventualmente, ripetere la campagna in condizioni più stabili.
+
+:::callout-tip
+### Esercizio
+
+* Effettuare l'analisi dei residui
+
+:::
+
+Infine possiamo realizzare la superficie di risposta:
+
+```{r}
+expand.grid(
+  A = seq(-1, 1, 0.1), 
+  C = seq(-1, 1, 0.1)
+) %>% 
+  add_predictions(df.lm) %>% 
+  ggplot(aes(x=A, y=C, z=pred)) +
+  geom_contour_filled() +
+  scale_x_continuous(sec.axis = fp_scaled_axis(df, "A")) +
+  scale_y_continuous(sec.axis = fp_scaled_axis(df, "C")) +
+  scale_fill_viridis_d()
+```
+
+E il grafco di interazione tra A e C:
+
+```{r}
+df %>% 
+  add_predictions(df.lm) %>% 
+  mutate(C=factor(C)) %>% 
+  ggplot(aes(x=A, y=pred, linetype=C)) +
+  geom_line() +
+  geom_point() +
+  geom_point(aes(y=Y, color=C)) +
+  labs(y="vel. filtrazione (l/min)")
+```
+
+> Rocordare che il grafico di interazione è una visualizzazione alternativa della superficie di risposta, che riporta le due sezioni di essa corrispondenti al bordo inferiore e superiore del grafico a contorno della superficie di risposta stessa.
+
+# Piani fattoriali non ripetuti
+
+## Impianto di filtrazione
+
+Questa volta il processo è una filtrazione per un liquame con sospensione solida. I parametri sono:
+
+* A: temperatura
+* B: differenza di pressione
+* C: concentrazione della specie solida
+* D: velocità di agitazione
+* Resa Y: velocità di filtrazione
+
+Si tratta di un PF $2^4$, ancora non replicato. La *matrice di progetto* è:
+
+```{r}
+df <- fp_design_matrix(4, rep=1) %>% 
+  fp_add_names(
+    A="Temp", B="dPress",
+    C="Conc", D="Stir"
+  ) %>% 
+  mutate(
+    Y = c(
+      45, 71, 48, 65,
+      68, 60, 80, 65,
+      43, 100, 45, 104,
+      75, 86, 70, 96 
+    )
+  )
+
+sum(df$Y)
+```
+
+Si nota che non possiamo procedere direttamente all'analisi della varianza, perché il modello completo ha 16 coefficienti e disponiamo di sole 16 osservazioni: non ci sono gradi di libertà per stimare la varianza dell'errore:
+
+```{r}
+lm(Y~A*B*C*D, data=df) %>% anova()
+```
+
+Realizziamo quindi prima un modello completo da verificare col metodo di Daniel:
+
+```{r}
+lm(Y~A*B*C*D, data=df) %>% 
+  daniel_plot_hn()
+```
+
+Osserviamo che nessun termine che comprenda `B` è fuori dalla diagonale. Riformuliamo il modello con solo i termini `A`, `C`, `D` e le loro interazioni:
+
+```{r}
+lm(Y~A*C*D, data=df) %>% 
+  anova()
+```
+
+La tabella ANOVA conferma che possiamo ulteriormente semplificare il modello tenendo solo le interazioni `A:C` e `A:D`:
+
+```{r}
+df.lm <- lm(Y~A*C + A*D, data=df)
+anova(df.lm)
+car::boxCox(df.lm)
+```
+
+Il valore di $\lambda$ è vicino a -0.5, cioè l'inverso della radice: $y^*=1/\sqrt{y}$:
+
+```{r}
+df.lm <- lm(1/sqrt(Y)~A*C+A*D, data=df)
+summary(df.lm)
+```
+
+:::callout-tip
+### Esercizio 
+Completare con l'analisi dei residui
+:::
+
+
+## Analisi di Pareto
+
+Ci restano da realizzare i grafici di interazione (o la superficie di risposta, lasciata per esercizio, vedi soluzione a fine sezione). Per decidere come organizzare questi grafici è utile analizzare quali fattori hanno l'effetto maggiore.
+
+In questi casi è utile ordinare gli effetti dei fattori e delle interazioni in ordine decrescente per meglio valutarne l'importanza in modo da sapere su quali fattori conviene intervenire per avere il massimo guadagno sulla resa. Questo tipo di analisi può essere condotta efficacemente con il [diagramma di Pareto](https://it.wikipedia.org/wiki/Diagramma_di_Pareto), che riporta come barre il valore assoluto degli effetti (ordinati in modo decrescente) e come linea spezzata il peso cumulato degli effetti. Questo grafico consente di fare affermazioni del tipo "i primi $n$ termini pesano per l'80% del totale". 
+
+È il tipo di grafico che viene ad esempio utilizzato, ad esempio:
+
+* per analisi di censo: "il 5% della popolazione detiene il 90% della ricchezza"
+* per analisi di sensitività nella propagazione dell'incertezza: "i primi 3 termini sono responsabili dell'85% dell'incertezza complessiva"
+
+Nel nostro caso possiamo qualificare gli effetti dei termini del modello. Per semplicità, il grafico di Pareto può essere costruito con la funzione `pareto_chart()` messa a disposizione dal pacchetto `adas.utils`. 
+
+La funzione `pareto_chart()` è una funzione generica, che accetta come primo argomento:
+
+* un qualsiasi data frame, nel qual caso richiede il nome di due colonne, una coi valori e una con le categorie;
+* un modello lineare, nel qual caso valuta gli effetti.
+
+:::callout-warning
+**Attenzione**: le versioni precedenti a 1.5.1 di `adas.utils` hanno un bug nella funzione `pareto_chart()`. Prima di eseguire questo notebook, assicurarsi di aver installato l'ultima versione disponibile, pari almeno a 1.5.1, disponibile dal 13/12/2026.
+:::
+
+In generale, per un data frame:
+
+```{r}
+set.seed(1)
+tibble(
+  valore = rnorm(10),
+  categoria = LETTERS[1:length(valore)]
+) %>% 
+  pareto_chart(labels=categoria, values=valore)
+```
+
+Nel caso dei modelli lineari, `pareto_chart()` accetta anche un oggetto `lm` e realizza il grafico di Pareto degli effetti dei termini del modello, ordinati in modo decrescente e in valore assoluto.
+
+Nel nostro caso, possiamo valutare il grafico di Pareto per il modello finale per determinare i fattori più importanti e decidere come organizzare il grafico di interazione. 
+
+```{r}
+pareto_chart(lm(Y~A*B*C*D, data=df))/
+pareto_chart(df.lm)
+```
+
+Il grafico di Pareto mostra che il fattore più importante è `A`, seguito da `C` e `D`, quindi realizziamo i grafici di interazione tra `A` e `C`, sfaccettati per `D`, ricordandoci di anti-trasformare le predizioni (aggiunte con `add_predictions`).
+
+
+```{r}
+df %>% 
+  add_predictions(df.lm) %>% 
+  mutate(pred = 1 / pred^2, C=factor(C), D=factor(D)) %>% 
+  ggplot(aes(x=A, y=pred, color=C)) +
+  geom_line() +
+  geom_point(aes(y=Y))+
+  facet_wrap(~D, labeller=label_both)
+```
+
+:::callout-note
+L'opzione `labeller` di `facet_wrap()` consente di personalizzare le etichette dei pannelli. `label_both` mostra sia il nome della variabile che il livello, mentre `label_value` (il default) mostra solo il livello. L'opzione accetta una funzione di labelling, quindi si possono usare le funzioni `label_*` già disponibili, o crearne una propria come spiega l'help di `facet_wrap()`.
+:::
+
+:::callout-tip
+### Esercizio
+Realizzare le superfici di risposta per D=-1 e D=+1 (usando `geom_contour_filled()` e `facet_wrap()`).
+:::
+
+
+
+## Versione alternativa: piano fattoriale frazionato
+
+PFF con relazione definente `I=ABCD`
+
+```{r}
+dm <- fp_design_matrix(4, rep=1) %>% 
+  fp_add_names(
+    A="Temp", B="dPress",
+    C="Conc", D="Stir"
+  ) %>% 
+  mutate(
+    Y = c(
+      45, 71, 48, 65,
+      68, 60, 80, 65,
+      43, 100, 45, 104,
+      75, 86, 70, 96 
+    )
+  )
+
+dmf <- dm %>% 
+  filter(A*B*C*D==1)
+dmf
+```
+
+
+
+```{r}
+lm(Y~A*B*C*D, data=dmf) %>% 
+  daniel_plot_hn()
+```
+
+
+```{r}
+lm(Y~A*B*C*D, data=dmf) %>% 
+  pareto_chart()
+```
+
+
+Osserviamo che:
+
+* gli effetti `A`, `C` e `D` sono cospicui, dato che è poco probabile che lo siano anche le interazioni in alias `BCD`, `ABD` e `ABC` (*principio di sparsità degli effetti*)
+* l'effetto `AB+CD` è trascurabile, a meno che `AB` e `CD` siano entrambi grandi ma di segno inverso, il che è poco probabile
+* `BC` è in alias con `AD` e `AC` è in alias con `BD`
+* dato che `A`, `C` e `D` sono cospicui, possiamo aspettarci che lo siano `AC` e `AD`, piuttosto che `BC` e `BD`
+
+Quindi rivediamo il modello come:
+
+```{r}
+dmf.lm <- lm(Y~A*C + A*D, data=dmf)
+anova(dmf.lm)
+```
+
+Verifichiamo se sia necessaria una trasformazione di Box-Cox:
+
+```{r}
+car::boxCox(dmf.lm)
+```
+
+La trasformazione più adatta è quindi $y^*=y^{1/2}$, anche se l'intervallo di confidenza è molto ampio, cioè qualsiasi trasformazione ha un impatto inferiore al 5%:
+
+```{r}
+dmf.lm <- lm(sqrt(Y)~A*C + A*D, data=dmf)
+```
+
+I grafici di interazione sono quindi:
+
+```{r}
+dmf %>% 
+  add_predictions(dmf.lm) %>% 
+  mutate(C=factor(C), D=factor(D)) %>% 
+  ggplot(aes(x=A, y=pred^2)) + 
+  geom_line(aes(linetype=C)) +
+  geom_point() +
+  geom_point(aes(y=Y, color=C)) +
+  facet_wrap(~D, labeller = label_both)
+```
+
+Confrontiamo questo modello con quello ricavato dal modello completo:
+
+```{r}
+dm %>% 
+  select(A:Y) %>% 
+  # Aggiungo le predizioni anti-trasformate per il modello completo:
+  add_predictions(lm(1/sqrt(Y)~A*C + A*D, data=.), var="full") %>% 
+  mutate(full=1/full^2) %>% 
+  # Aggiungo le predizioni anti-trasformate per il modello frazionato:
+  add_predictions(lm(sqrt(Y)~A*C + A*D, data=.), var="half") %>% 
+  mutate(half = half^2) %>% 
+  # pivot, in modo da avere anche il tipo di modello come estetica del plot:
+  pivot_longer(-(A:Y), names_to = "model", values_to = "pred") %>% 
+  ggplot(aes(x=A, y=pred)) + 
+  geom_line(aes(linetype=factor(C), color=model)) +
+  geom_point(aes(color=model)) + 
+  facet_wrap(~D, labeller=label_both)
+```
+
+Cioè: pur essendo ricavato sulla metà delle osservazioni, il modello ottenuto dal piano fattoriale frazionato è comunque in buon accordo con quello ottenuto dal PF completo. 
+
+:::callout-note
+Di fatto, per PF da $2^5$ in su è molto comune ricorrere a frazionamenti, anche perché più lunghe sono le relazioni definenti meno gli alias risultano difficili da sciogliere (perché gli alias riguardano sempre più interazioni di alto grado, poco probabili in virtù del **principio di sparsità degli effetti**).
+:::
+
+
+
+# Piano fattoriale frazionato $2^{5-1}$
+
+Studiamo un processo di **litografia di circuiti stampati**, dipendente da 5 parametri:
+
+* A: rapporto focale dell'ottica,
+* B: tempo di esposizione
+* C: tempo di sviluppo del fotoresist
+* D: parametro di dimensione della maschera
+* E: tempo di attacco chimico
+* Y: resa quantitativa del processo
+
+Per limitare il numero di prove realizziamo un piano fattoriale frazionato una volta, cioè $2^{5-1}$ non ripetuto, con relazione definente $I=ABCDE$.
+
+Si parte con una design matrix completa e la si fraziona mediante `fp_fraction()`, passando come argomento la parte destra della relazione definente, come formula:
+
+```{r}
+dm <- fp_design_matrix(5) %>% 
+  fp_fraction(~A*B*C*D*E) %>% 
+  mutate(
+    Y=c(
+      9, 34, 16, 60,
+      6, 50, 21, 44,
+      8, 52, 22, 45,
+      10, 30, 15, 63
+    )
+  )
+
+sum(dm$Y)
+```
+
+Dato che il piano fattoriale non è replicato, dobbiamo applicare il metodo di Daniel:
+
+
+```{r}
+lm(Y~A*B*C*D*E, data=dm) %>% 
+  daniel_plot_hn()
+```
+
+Cautelativamente eliminiamo solo i fattori `D` e `E`:
+
+```{r}
+lm(Y~A*B*C, data=dm) %>% 
+  anova()
+```
+
+Possiamo raffinare ulteriormente il modello rimuovendo i termini non significativi, realizzando poi anche il diagramma di Pareto per valutare la relativa importanza degli effetti:
+
+```{r}
+dm.lm <- lm(Y~A*B + C, data=dm)
+pareto_chart(dm.lm)
+```
+
+Realizziamo ora il grafico di interazione, tenendo in ascissa il fattore con l'effetto maggiore:
+
+```{r}
+dm %>% 
+  add_predictions(dm.lm) %>% 
+  mutate(B=factor(B), C=factor(C)) %>% 
+  ggplot(aes(x=A, y=pred, color=B)) + 
+  geom_line() + 
+  geom_point() +
+  geom_point() +
+  facet_wrap(~C, labeller=label_both)
+```
