@@ -868,3 +868,204 @@ dm %>%
   geom_point() +
   facet_wrap(~C, labeller=label_both)
 ```
+
+
+
+
+# Filtrazione: Piano fattoriale CCD
+
+Il modello sopra descritto per l'impianto di filtrazione è un modello di primo grado in tutti i fattori. Avendo solo due livelli per fattore è evidente che non è possibile stimare alcun effetto di grado superiore al primo.
+
+Per verificare se sia necessario indagare una **curvatura della superficie di risposta** possiamo **aumentare** il piano fattoriale con un trattamento centrale, cioè la combinazione in cui tutti i fattori di interesse sono a livello 0 in unità codificate. Questo trattamento deve essere in genere ripetuto alcune volte. 
+
+Nel nostro caso ripetiamo il trattamento centrale 5 volte, aggiungendo i valori al data frame originale mediante la funzione `adas.utils::fp_augment_center()`:
+
+```{r}
+# Il "solito" data frame per l'esperimento di filtrazione:
+df <- fp_design_matrix(4, rep=1) %>% 
+  fp_add_names(
+    A="Temp", B="dPress",
+    C="Conc", D="Stir"
+  ) %>% 
+  mutate(
+    Y = c(
+      45, 71, 48, 65,
+      68, 60, 80, 65,
+      43, 100, 45, 104,
+      75, 86, 70, 96 
+    )
+  )
+
+# Aumento il PF e aggiungo i valori della risposta per i trattamenti centrali:
+df.c <- df %>% 
+  fp_augment_center(rep=5) %>%
+  mutate(
+    Y = c(df$Y, 91, 90, 90, 89, 91)
+  )
+
+df.c %>% tail()
+```
+
+Ora al modello `Y~A*C+A*D` ricavato sopra aggiungiamo il quadrato **di uno qualsiasi dei tre fattori**:
+
+```{r}
+df.c.lm <- lm(1/sqrt(Y)~A*C+A*D + I(A^2), data=df.c)
+anova(df.c.lm)
+```
+
+::: {.callout-important}
+Provare a usare `I(C^2)` o `I(D^2)`: il contenuto della tabella ANOVA rimane esattamente lo stesso. Infatti, avendo un unico punto centrale non c'è modo di distinguere tra i quadrati dei tre fattori, quindi il termine quadratico stimato è in realtà una combinazione lineare dei tre quadrati. In altre parole, il modello è **identificabile** solo se si aggiungono più punti lungo gli assi.
+:::
+
+Il termine quadratico `I(A^2)` risulta significativo, quindi la superficie di risposta è convessa e richiede un modello lineare (almeno) di secondo grado. Si noti che il trattamento zero ovviamente mi permette solo di capire **se c'è convessità**, ma non a quale (o a quali) dei fattori è dovuta questa convessità: per saperlo, dovremmo aggiungere anche i trattamenti assiali e valutare un modello in cui tutti i fattori compaiono al quadrato.
+
+Per brevità saltiamo questo passo, che sarebbe equivalente all'analisi del piano fattoriale $3^2$ visto sopra per la vita di un utensile (qui sarebbe un PF $3^3$).
+
+Visualizziamo invece i nuovi punti sul grafico di interazione: si nota come si trovino più in alto (punti verdi) rispetto al valore predetto dal modello quando tutti i fattori sono a 0, cioè un valore di circa 67 (punto nero).
+
+
+```{r}
+# Modello lineare di primo grado, senza il termine quadratico:
+df.lm <- lm(1/sqrt(Y)~A*C+A*D, data=df.c)
+
+# Aggiungo le predizioni per i due modelli:
+df.c %>% 
+  add_predictions(df.lm, var="lm") %>% 
+  add_predictions(df.c.lm, var="ccd") %>% 
+  # Converto C e D in fattori per avere linee separate per ciascun livello
+  # e anti-trasformo le due risposte:
+  mutate(
+    C=factor(C), D=factor(D),
+    lm = 1/lm^2,
+    ccd = 1/ccd^2
+  ) %>%
+  # Grafico: A in ascissa, C in serie e D in pannelli, con i punti sperimentali:
+  ggplot(aes(x=A, color=C, group=C)) + 
+  geom_line(aes(y=ccd)) +
+  geom_line(aes(y=lm), linetype=2) +
+  geom_point(aes(y=lm), shape=2, size=4) +
+  geom_point(aes(y=Y, color=C)) +
+  facet_wrap(~D, labeller=label_both) 
+```
+
+
+::: {.callout-note}
+Nell'ultimo grafico:
+
+* i triangoli reppresentano i valori predetti dai due modelli lineari in corrispondenza dei trattamenti
+* i punti mostrano i valori *misurati* ( colonna `Y` del data frame)
+* le linee rappresentano le tracce della superfificie di risposta dei due modelli, con e senza il termine quadratico. 
+
+Si nota come i punti sperimentali del trattamento nell'origine ($A=0, C=0, D=0$), siano più in alto rispetto al valore predetto dal modello lineare, coerentemente con il fatto che il termine quadratico è significativo.
+
+:::
+
+
+
+# Misure ripetute, trattamenti non ripetuti
+
+Un ricercatore deve valutare l'effetto dei parametri di un processo di ossidazione superficiale di fette di silicio. Il processo mira ad ottenere uno strato superficiale isolante di $\mathrm{SiO_2}$, di **spessore controllato**, mediante esposizione delle fette ad un flusso di Ossigeno ad alta temperatura.
+
+È importante controllare sia lo spessore di ossido ottenuto (che è un indice di prestazione), sia l'uniformità di tale spessore (che è un indice di qualità). I parametri sono quindi:
+
+* A: temperatura
+* B: tempo 
+* C: pressione
+* D: flusso gas
+* Resa t: spessore **medio** di ossido
+* Resa v: varianza dello spessore in diversi punti della stessa fetta
+
+Le specifiche del processo stabiliscono che lo spessore di ossido deve essere $400\pm 10$ nm, e che la sua deviazione standard deve essere inferiore a $1.4$ nm.
+
+Si tratta di un piano fattoriale $2^4$, e per contenere i costi il ricercatore decide di non eseguire ripetizioni, ma piuttosto di ripetere **le misure** in quattro diverse posizioni di ciascuna fetta.
+
+La *design matrix* del PF è quindi:
+
+```{r}
+dm <- fp_design_matrix(4, rep=1) %>% 
+  fp_add_names(
+    A="Temp", B="Time", C="Pressure", D="Flow"
+  )
+```
+
+Le misure di spessore in 4 punti, `t1--t4`, **riportate nell'ordine standard di Yates**, sono disponibili in un file .csv separato:
+
+
+```{r}
+y <- examples_url("duplicate.csv") %>% read.csv()
+y
+```
+
+Ora dobbiamo unire `y` con la tabella `dm`. Dato che le righe di `y` rispettano l'ordine di Yates (lo stesso seguito per la *design matrix*), possiamo collegare direttamente le due tabelle fianco a fianco mediante `bind_cols()`. 
+
+Successivamente dobbiamo calcolare la media e la varianza delle colonne `t1--t4`. Dobbiamo applicare le statistiche *per riga*, elemento per elemento, anziché *per colonna* come faremmo con un semplice `mutate()`. Per farlo dobbiamo prima istruire `mutate()` che le operazioni vanno condotte elemento per elemento: ciò si ottiene con `rowwise()`:
+
+
+```{r}
+dm <- bind_cols(dm, y) %>% 
+  rowwise() %>%
+  mutate(
+    t = mean(c(t1, t2, t3, t4)),
+    v = var(c(t1, t2, t3, t4))
+  ) %>% 
+  select(-(t1:t4), -Y) %>% 
+  ungroup()
+```
+
+Al solito, è un PF **non ripetuto**, quindi posso costruire il modello lineare **ma non posso analizzare la varianza** perché avendo un solo punto per trattamento non ho ridondanza e non posso calcolare le somme quadratiche. Quindi studio gli effetti di un modello completo con il metodo di Daniel:
+
+```{r}
+lm(t~A*B*C*D, data=dm) %>% 
+  daniel_plot_hn(nlab=10)
+```
+
+Osserviamo che gli unici effetti significarvi sono `A`, `B`, `A:B`, `A:C`, `C`. Possiamo riformulare il modello in modo conservativo (includendo cioè anche `B:D`) e verificare con ANOVA:
+
+```{r}
+lm(t~A*B+A*C+B*D, data=dm) %>% 
+  anova()
+```
+
+L'ANOVA conferma quindi che possiamo limitarci al modello `y~A*B + A*C`:
+
+```{r}
+dm.lm.t <- lm(t~A*B + A*C, data=dm)
+```
+
+
+::: {.callout-tip}
+### Esercizio
+
+Effettuare l'analisi dei residui e la verifica di Box-Cox per il modello `dm.lm.t`.
+
+:::
+
+Possiamo finalmente produrre la superficie di risposta, usando il solito metodo. Rispetto al primo esempio, siccome abbiamo un fattore in più, calcoliamo le superfici di risposta per i due fattori più importanti `A` e `B`, e sfaccettiamo i grafici per 6 livelli di `C` (6 livelli perché così otteniamo 2 righe e tre colonne di grafici).
+
+Inoltre, marchiamo con due curve di livello rosse il dominio operativo desiderato, cioè le combinazioni di parametri a cui corrisponde uno spessore di ossido nella fascia di tolleranza $400\pm 10~\mathrm{nm}$, che è quella richiesta per superare il controllo di qualità.
+
+```{r}
+rs.t <- expand.grid(
+  A = seq(-1, 1, 0.1),
+  B = seq(-1, 1, 0.1),
+  C = seq(-1, 1, length.out=6)
+) %>% 
+  add_predictions(dm.lm.t, var="t")
+
+rs.t %>% 
+  ggplot(aes(x=A, y=B, z=t)) +
+  geom_contour() +
+  geom_contour(breaks=c(390, 410), color="red") +
+  metR::geom_label_contour() +
+  facet_wrap(~C, labeller=label_both)
+```
+
+
+::: {.callout-note}
+### Etichettare le curve di livello
+
+Il pacchetto `metR` (da installare: `install.package("metR")`) fornisce la funzione `metR::geom_label_contour()` che aggiunge le etichette di valore alle curve di livello.
+
+:::
+
+Gli ultimi grafici forniscono il **dominio operativo** del processo per la resa `t` (spessore): solo nell'area compresa tra le curve rosse, e per ogni livello di `C`, lo spessore dell'ossido ottenuto è conforme alla specifica $400\pm 10$ nm.
