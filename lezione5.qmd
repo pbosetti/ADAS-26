@@ -301,7 +301,7 @@ Questa funzione **richiede** che il piano fattoriale sia stato creato con `fp_de
 
 
 
-# Piano fattriale $2^2$: reazione chimica
+# Piano fattoriale $2^2$: reazione chimica
 
 Vogliamo studiare la reazione chimica che avviene in un reattore, considerando due fattori, ciascuno con due livelli, e ripetendo ogni trattamento tre volte. I fattori sono:
 
@@ -771,10 +771,9 @@ I grafici di interazione sono quindi:
 dmf %>% 
   add_predictions(dmf.lm) %>% 
   mutate(C=factor(C), D=factor(D)) %>% 
-  ggplot(aes(x=A, y=pred^2)) + 
-  geom_line(aes(linetype=C)) +
+  ggplot(aes(x=A, y=pred^2, color=C)) + 
+  geom_line() +
   geom_point() +
-  geom_point(aes(y=Y, color=C)) +
   facet_wrap(~D, labeller = label_both)
 ```
 
@@ -787,13 +786,13 @@ dm %>%
   add_predictions(lm(1/sqrt(Y)~A*C + A*D, data=.), var="full") %>% 
   mutate(full=1/full^2) %>% 
   # Aggiungo le predizioni anti-trasformate per il modello frazionato:
-  add_predictions(lm(sqrt(Y)~A*C + A*D, data=.), var="half") %>% 
-  mutate(half = half^2) %>% 
+  add_predictions(dmf.lm, var="half") %>% 
+  mutate(half = half^2, C=factor(C)) %>% 
   # pivot, in modo da avere anche il tipo di modello come estetica del plot:
   pivot_longer(-(A:Y), names_to = "model", values_to = "pred") %>% 
-  ggplot(aes(x=A, y=pred)) + 
-  geom_line(aes(linetype=factor(C), color=model)) +
-  geom_point(aes(color=model)) + 
+  ggplot(aes(x=A, y=pred, linetype=C, color=model)) + 
+  geom_line() +
+  geom_point() + 
   facet_wrap(~D, labeller=label_both)
 ```
 
