@@ -1016,8 +1016,17 @@ Al solito, è un PF **non ripetuto**, quindi posso costruire il modello lineare 
 
 ```{r}
 lm(t~A*B*C*D, data=dm) %>% 
-  daniel_plot_hn(nlab=10)
+  daniel_plot_hn(label_n=10)
 ```
+
+
+::: {.callout-note}
+### Numero di punti etichettati
+
+La funzione `daniel_plot_hn()` etichetta i 6 punti più lontani dalla diagonale. Se si vogliono più (o meno) punti etichettati è necessario specificare il valore con l'opzione `label_n`).
+
+:::
+
 
 Osserviamo che gli unici effetti significarvi sono `A`, `B`, `A:B`, `A:C`, `C`. Possiamo riformulare il modello in modo conservativo (includendo cioè anche `B:D`) e verificare con ANOVA:
 
